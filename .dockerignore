@@ -1,0 +1,7 @@
+**
+!go.mod
+!go.sum
+!services/
+!services/**
+!deploy/
+!deploy/Dockerfile

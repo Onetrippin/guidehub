@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+
+: "${ACCOUNTS_DB_PASSWORD:?set an accounts app password}"
+: "${CATALOG_DB_PASSWORD:?set a catalog app password}"
+: "${ACCESSIBILITY_DB_PASSWORD:?set an accessibility app password}"
+
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+  -v accounts_password="$ACCOUNTS_DB_PASSWORD" \
+  -v catalog_password="$CATALOG_DB_PASSWORD" \
+  -v accessibility_password="$ACCESSIBILITY_DB_PASSWORD" <<'SQL'
+CREATE ROLE accounts_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+CREATE ROLE catalog_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+CREATE ROLE accessibility_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+
+CREATE ROLE accounts_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'accounts_password';
+CREATE ROLE catalog_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'catalog_password';
+CREATE ROLE accessibility_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'accessibility_password';
+
+CREATE SCHEMA accounts AUTHORIZATION accounts_owner;
+CREATE SCHEMA catalog AUTHORIZATION catalog_owner;
+CREATE SCHEMA accessibility AUTHORIZATION accessibility_owner;
+
+GRANT CONNECT ON DATABASE guidehub TO accounts_app, catalog_app, accessibility_app;
+GRANT USAGE ON SCHEMA accounts TO accounts_app;
+GRANT USAGE ON SCHEMA catalog TO catalog_app;
+GRANT USAGE ON SCHEMA accessibility TO accessibility_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE catalog_owner IN SCHEMA catalog
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO catalog_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE catalog_owner IN SCHEMA catalog
+  GRANT USAGE, SELECT ON SEQUENCES TO catalog_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE accessibility_owner IN SCHEMA accessibility
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO accessibility_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE accessibility_owner IN SCHEMA accessibility
+  GRANT USAGE, SELECT ON SEQUENCES TO accessibility_app;
+SQL

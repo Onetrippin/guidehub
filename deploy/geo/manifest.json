@@ -1,0 +1,51 @@
+{
+  "attribution": "© OpenStreetMap contributors",
+  "license": "ODbL-1.0",
+  "license_url": "https://www.openstreetmap.org/copyright",
+  "artifacts": [
+    {
+      "path": "yekaterinburg-boundary.geojson",
+      "format": "GeoJSON Feature, WGS84 / EPSG:4326, [longitude, latitude]",
+      "bytes": 163002,
+      "sha256": "11ea48933464e8c0baa1229c627a61e87b325dfa9ef45477095447be9aad9ef1",
+      "osm_object_url": "https://www.openstreetmap.org/relation/6564910",
+      "osm_relation_id": 6564910,
+      "osm_relation_version": 52,
+      "osm_timestamp": "2026-11-18T21:26:53Z",
+      "geometry_source": {
+        "artifact": "sverdlovsk_oblast-latest.osm.pbf",
+        "download_url": "https://download.openstreetmap.fr/extracts/russia/ural_federal_district/sverdlovsk_oblast-latest.osm.pbf",
+        "download_url_mutable": true,
+        "artifact_bytes": 104682150,
+        "artifact_sha256": "f5f61773f01b39eac5530bc6f6cfafc74f133ef19c6d6456f22f3c800ef1e74f",
+        "replication_timestamp": "2026-11-27T00:05:01Z",
+        "replication_sequence": 7390007,
+        "extraction": "osmium getid -r r6564910, then osmium export -f geojson -a type,id,version,timestamp --geometry-types=polygon; select Feature @type=relation and @id=6564910"
+      },
+      "independent_relation_check": {
+        "url": "https://api.openstreetmap.org/api/0.6/relation/6564910/full",
+        "purpose": "Verified relation tags, version, and timestamp; not used as the geometry export input"
+      },
+      "osm_tags": {
+        "name": "Екатеринбург",
+        "place": "city",
+        "type": "multipolygon"
+      }
+    },
+    {
+      "path": "yekaterinburg.osm.pbf",
+      "format": "OSM PBF",
+      "bytes": 23041824,
+      "sha256": "65e17686cd3b017c0c6cebcd1a2ca1d298eced0646ba2e70e412caa1798d33e8",
+      "source_url": "https://download.openstreetmap.fr/extracts/russia/ural_federal_district/sverdlovsk_oblast-latest.osm.pbf",
+      "source_url_mutable": true,
+      "source_bytes": 104682150,
+      "source_sha256": "f5f61773f01b39eac5530bc6f6cfafc74f133ef19c6d6456f22f3c800ef1e74f",
+      "replication_timestamp": "2026-11-27T00:05:01Z",
+      "replication_sequence": 7390007,
+      "extract_tool": "osmium-tool 1.15.0-1 (Debian bookworm)",
+      "extract_bbox_wgs84": [59.95, 56.54, 61.0, 57.04],
+      "extract_strategy": "complete_ways"
+    }
+  ]
+}

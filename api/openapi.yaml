@@ -1,0 +1,894 @@
+openapi: 3.1.1
+info:
+  title: Умный Город — публичный API
+  version: 1.0.0
+  description: |
+    Версионированный публичный HTTP API инклюзивного гида Екатеринбурга.
+    Все времена — UTC RFC 3339; расстояния — метры; длительности — целые секунды.
+    JSON-ошибка имеет поля code и request_id. Ошибки планирования не содержат
+    external_links. Публичные каталог и планирование доступны гостям и не
+    зависят от accounts. Внутренние ручки, команды и служебное назначение ролей
+    в этот контракт не входят.
+servers:
+  - url: https://api.example.invalid
+    description: Публичный адрес задаётся развёртыванием
+tags:
+  - name: Auth
+  - name: Catalog
+  - name: Routing
+  - name: Reports
+  - name: Moderation
+paths:
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Создать обычную учётную запись
+      description: Публичная регистрация всегда создаёт роль user. Неизвестные поля, в том числе role, отклоняются.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+            example: { username: WalkGuest7, password: 'long passphrase 123' }
+      responses:
+        '201':
+          description: Учётная запись создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+              example:
+                id: 7dd44d5d-8543-42de-b829-97fdc1c03322
+                username: walkguest7
+                role: user
+                created_at: '2026-11-27T09:30:00Z'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '409': { $ref: '#/components/responses/UsernameTaken' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Войти и получить токен сессии
+      description: |
+        Неизвестный логин и неверный пароль дают одинаковую ошибку. Токен
+        непрозрачный, действует 24 часа и предъявляется только в Authorization.
+        Ответ обязательно имеет Cache-Control: no-store.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+            example: { username: WalkGuest7, password: 'long passphrase 123' }
+      responses:
+        '200':
+          description: Сессия создана
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+              example: no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              example:
+                access_token: 'opaque-random-session-token'
+                token_type: Bearer
+                expires_at: '2026-11-28T09:30:00Z'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/auth/session:
+    delete:
+      tags: [Auth]
+      operationId: logout
+      summary: Отозвать предъявленную сессию
+      description: Повторный выход с корректно сформированным bearer-токеном возвращает 204, даже если сессия уже истекла или отозвана.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Сессия отозвана или уже неактивна; тело отсутствует }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/users/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Получить собственный профиль
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Профиль текущего пользователя
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+              example:
+                id: 7dd44d5d-8543-42de-b829-97fdc1c03322
+                username: walkguest7
+                role: user
+                created_at: '2026-11-27T09:30:00Z'
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/places:
+    get:
+      tags: [Catalog]
+      operationId: listPlaces
+      summary: Получить опубликованные места
+      description: Гостевой доступ. Результат упорядочен по ID; пустой каталог возвращает пустой массив.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/theme'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: Страница опубликованных мест
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Place' } }
+                  limit: { type: integer, minimum: 1, maximum: 100 }
+                  offset: { type: integer, minimum: 0 }
+              example:
+                items: []
+                limit: 20
+                offset: 0
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/walks:
+    get:
+      tags: [Catalog]
+      operationId: listWalks
+      summary: Получить опубликованные прогулки
+      description: Гостевой доступ. Результат упорядочен по ID; пустой каталог возвращает пустой массив.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/theme'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: Страница опубликованных прогулок
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Walk' } }
+                  limit: { type: integer, minimum: 1, maximum: 100 }
+                  offset: { type: integer, minimum: 0 }
+              example:
+                items:
+                  - id: 271f4d2e-9f14-4bb6-a188-d682efaa604f
+                    title: Исторический центр
+                    themes: [history]
+                    variants: [short, full]
+                limit: 20
+                offset: 0
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/route-plans:
+    post:
+      tags: [Routing]
+      operationId: createRoutePlan
+      summary: Рассчитать план прогулки
+      description: |
+        Гостевой доступ. Передайте ровно один источник: waypoints или thematic.
+        2–10 точек после разрешения ID, в заданном порядке. Координаты задаются
+        как lon/lat WGS84 внутри границы Екатеринбурга (граница включается);
+        соседние координаты не должны совпадать. Все точки должны быть конечны
+        и находиться в диапазонах lon [-180,180], lat [-90,90]. Смешивать ID
+        места и координаты разрешено внутри waypoints. Тематический запрос
+        использует опубликованный вариант short/full целиком. max_duration_s
+        (1–28800 включительно) допустим только с thematic; лимит включителен и
+        применяется к travel_s + visit_s. Пользовательские точки имеют visit_s=0.
+        Путь рассчитывается по профилю wheelchair, актуальному снимку блокировок
+        и проверяется относительно границы города и областей блокировки. В ответе
+        предупреждения содержат ссылки на участки и должны быть показаны до
+        перехода: внешние карты независимо пересчитывают маршрут, не проверяя
+        доступность построенного ими пути. Пустые обследования означают unknown,
+        а не подтверждённую проходимость.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoutePlanRequest' }
+            examples:
+              userWaypoints:
+                summary: Пользовательские точки
+                value:
+                  waypoints:
+                    - { lon: 60.5975, lat: 56.8389 }
+                    - { place_id: 50c23b22-54aa-46c6-bcf1-6fafcc54a9c2 }
+              thematic:
+                summary: Опубликованный вариант с лимитом
+                value:
+                  thematic:
+                    walk_id: 271f4d2e-9f14-4bb6-a188-d682efaa604f
+                    variant: short
+                  max_duration_s: 1800
+      responses:
+        '200':
+          description: Рассчитанный и проверенный план
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoutePlan' }
+              examples:
+                twoPoints:
+                  value:
+                    waypoints:
+                      - { lon: 60.5975, lat: 56.8389 }
+                      - { lon: 60.612, lat: 56.844 }
+                    geometry:
+                      type: LineString
+                      coordinates: [[60.5975, 56.8389], [60.605, 56.841], [60.612, 56.844]]
+                    distance_m: 1450.5
+                    travel_s: 600
+                    visit_s: 0
+                    total_s: 600
+                    accessibility_revision: 0
+                    sections:
+                      - from_m: 0
+                        to_m: 1450.5
+                        impact: unknown
+                        verification: insufficient_data
+                        evidence_at: null
+                    warnings:
+                      - code: unknown_accessibility
+                        section_indexes: [0]
+                        impact: unknown
+                        verification: insufficient_data
+                        evidence_at: null
+                        message: Для участка нет сведений о доступности
+                    external_recalculates: true
+                    external_links:
+                      yandex: { mode: single, urls: ['https://yandex.ru/maps/?mode=routes&rtext=56.8389,60.5975~56.844,60.612&rtt=pd'] }
+                      two_gis: { mode: single, urls: ['https://2gis.ru/ekaterinburg/directions/tab/pedestrian/points/60.5975,56.8389%7C60.612,56.844'] }
+                threePoints:
+                  value:
+                    waypoints:
+                      - { lon: 60.5975, lat: 56.8389 }
+                      - { lon: 60.605, lat: 56.841 }
+                      - { lon: 60.612, lat: 56.844 }
+                    geometry:
+                      type: LineString
+                      coordinates: [[60.5975, 56.8389], [60.605, 56.841], [60.612, 56.844]]
+                    distance_m: 1450.5
+                    travel_s: 600
+                    visit_s: 0
+                    total_s: 600
+                    accessibility_revision: 0
+                    sections:
+                      - from_m: 0
+                        to_m: 1450.5
+                        impact: unknown
+                        verification: insufficient_data
+                        evidence_at: null
+                    warnings:
+                      - code: unknown_accessibility
+                        section_indexes: [0]
+                        impact: unknown
+                        verification: insufficient_data
+                        evidence_at: null
+                        message: Для участка нет сведений о доступности
+                    external_recalculates: true
+                    external_links:
+                      yandex:
+                        mode: single
+                        urls: ['https://yandex.ru/maps/?mode=routes&rtext=56.8389,60.5975~56.841,60.605~56.844,60.612&rtt=pd']
+                      two_gis:
+                        mode: per_leg
+                        urls:
+                          - 'https://2gis.ru/ekaterinburg/directions/tab/pedestrian/points/60.5975,56.8389%7C60.605,56.841'
+                          - 'https://2gis.ru/ekaterinburg/directions/tab/pedestrian/points/60.605,56.841%7C60.612,56.844'
+        '400':
+          description: Некорректный ввод или координата вне зоны обслуживания
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                invalidInput:
+                  value: { code: invalid_input, request_id: 00000000-0000-4000-8000-000000000021 }
+                outsideServiceArea:
+                  value: { code: outside_service_area, request_id: 00000000-0000-4000-8000-000000000022 }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Допустимого плана нет либо тематический вариант превышает лимит
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RouteError' }
+              examples:
+                noRoute:
+                  value:
+                    code: no_route
+                    request_id: 882adfeb-480b-493e-b4d8-1a8e3b072210
+                durationExceeded:
+                  value:
+                    code: duration_exceeded
+                    request_id: 39f4b356-4607-4cb9-aa47-a56b571da88b
+                    total_s: 1800
+        '502': { $ref: '#/components/responses/UpstreamError' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/obstacle-reports:
+    post:
+      tags: [Reports]
+      operationId: createObstacleReport
+      summary: Отправить сообщение о препятствии
+      description: |
+        Требуется действующая сессия. Координаты должны попадать в границу
+        Екатеринбурга. description после обрезки пробелов содержит 1–1000
+        символов. Допустима максимум одна фотография JPEG или PNG: до 5 МиБ
+        и 16 мегапикселей. Проверенное изображение перекодируется без метаданных
+        и хранится приватно. Общий лимит тела запроса также применяется.
+        Idempotency-Key обязателен и действует в области автора и операции;
+        одинаковый ключ и нормализованное содержимое возвращают исходный ID
+        с текущим статусом, изменённое содержимое даёт конфликт.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Ключ безопасного повтора в области текущего автора и операции.
+          schema: { type: string, minLength: 1 }
+          example: 2e3b750d-2515-4bbd-bb9e-159d59eec3bb
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [lon, lat, description]
+              properties:
+                lon: { type: number, minimum: -180, maximum: 180 }
+                lat: { type: number, minimum: -90, maximum: 90 }
+                description: { type: string, minLength: 1, description: После обрезки пробелов длина от 1 до 1000 символов. }
+                photo:
+                  type: string
+                  format: binary
+                  description: Необязательный одиночный файл image/jpeg или image/png, максимум 5 МиБ и 16 Мп.
+            encoding:
+              photo:
+                contentType: image/jpeg, image/png
+            example:
+              lon: 60.5975
+              lat: 56.8389
+              description: Нет понижающегося бордюра на переходе
+      responses:
+        '201':
+          description: Сообщение сохранено как pending
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+              example:
+                id: 99770b81-24be-46d4-9084-90a8a01fdfe6
+                status: pending
+                has_photo: false
+                created_at: '2026-11-27T10:00:00Z'
+        '200':
+          description: Идемпотентный повтор; возвращены тот же ID и текущее состояние
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+              example:
+                id: 99770b81-24be-46d4-9084-90a8a01fdfe6
+                status: pending
+                has_photo: false
+                created_at: '2026-11-27T10:00:00Z'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/obstacle-reports/{id}:
+    get:
+      tags: [Reports]
+      operationId: getObstacleReport
+      summary: Получить приватный статус сообщения
+      description: Автор сообщения или admin. Для чужого ID возвращается not_found.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/reportId'
+      responses:
+        '200':
+          description: Статус сообщения без закрытого содержимого фотографии
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+              example:
+                id: 99770b81-24be-46d4-9084-90a8a01fdfe6
+                status: approved
+                has_photo: true
+                created_at: '2026-11-27T10:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/moderation/obstacle-reports:
+    get:
+      tags: [Moderation]
+      operationId: listPendingReports
+      summary: Получить очередь ожидающих сообщений
+      description: Только admin; стабильный порядок по ID. Пустая очередь возвращает пустой массив.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: Страница сообщений со статусом pending
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ModerationReport' } }
+                  limit: { type: integer, minimum: 1, maximum: 100 }
+                  offset: { type: integer, minimum: 0 }
+              example:
+                items:
+                  - id: 99770b81-24be-46d4-9084-90a8a01fdfe6
+                    status: pending
+                    has_photo: true
+                    created_at: '2026-11-27T10:00:00Z'
+                    lon: 60.5975
+                    lat: 56.8389
+                    description: Нет понижающегося бордюра на переходе
+                limit: 20
+                offset: 0
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/moderation/obstacle-reports/{id}/photo:
+    get:
+      tags: [Moderation]
+      operationId: getObstacleReportPhoto
+      summary: Получить закрытую фотографию сообщения
+      description: Только admin. Фото не имеет публичной ссылки и выдаётся лишь после авторизации.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/reportId'
+      responses:
+        '200':
+          description: Очищенное от метаданных изображение
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /v1/moderation/obstacle-reports/{id}/decision:
+    put:
+      tags: [Moderation]
+      operationId: decideObstacleReport
+      summary: Принять решение по сообщению
+      description: |
+        Только admin. approve из pending требует impact и verification.
+        При user_reported evidence_at берётся из времени подачи и передавать его
+        нельзя. При on_site_confirmed обязательно inspection_date; дата не может
+        быть в будущем. reject переводит pending в rejected. withdraw переводит
+        approved в withdrawn и не принимает параметры публикации. Решение и
+        одинаковый повтор идемпотентны; несовместимый переход даёт конфликт.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/reportId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Decision' }
+            examples:
+              approveReported:
+                value:
+                  action: approve
+                  reason: Подтверждено обращением пользователя
+                  impact: blocked
+                  verification: user_reported
+              approveOnSite:
+                value:
+                  action: approve
+                  reason: Проверено на месте
+                  impact: requires_assistance
+                  verification: on_site_confirmed
+                  inspection_date: '2026-11-26'
+              reject:
+                value: { action: reject, reason: Данные не подтверждены }
+              withdraw:
+                value: { action: withdraw, reason: Препятствие устранено }
+      responses:
+        '200':
+          description: Текущее состояние после решения или его идентичного повтора
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecisionResult' }
+              example:
+                id: 99770b81-24be-46d4-9084-90a8a01fdfe6
+                status: approved
+                decided_at: '2026-11-27T12:00:00Z'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/InvalidStateTransition' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Непрозрачный токен сессии; срок действия 24 часа.
+  parameters:
+    theme:
+      name: theme
+      in: query
+      required: false
+      schema: { type: string, enum: [history, architecture, art] }
+      description: Фильтр по теме; без параметра возвращаются все темы.
+    limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    offset:
+      name: offset
+      in: query
+      required: false
+      schema: { type: integer, minimum: 0, default: 0 }
+    reportId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    InvalidInput:
+      description: Некорректный ввод или значение вне допустимых ограничений
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: invalid_input, request_id: 00000000-0000-4000-8000-000000000001 }
+    Unauthenticated:
+      description: Нет действующей сессии или токен имеет неверный формат
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: unauthenticated, request_id: 00000000-0000-4000-8000-000000000002 }
+    InvalidCredentials:
+      description: Неизвестный логин или неверный пароль (одинаковый ответ)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: invalid_credentials, request_id: 00000000-0000-4000-8000-000000000003 }
+    Forbidden:
+      description: Действующая учётная запись не имеет роли admin
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: forbidden, request_id: 00000000-0000-4000-8000-000000000004 }
+    NotFound:
+      description: Объект отсутствует или приватный объект принадлежит другому пользователю
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: not_found, request_id: 00000000-0000-4000-8000-000000000005 }
+    UsernameTaken:
+      description: Логин уже занят без учёта регистра
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: username_taken, request_id: 00000000-0000-4000-8000-000000000006 }
+    IdempotencyConflict:
+      description: Idempotency-Key использован с другим нормализованным содержимым
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: idempotency_conflict, request_id: 00000000-0000-4000-8000-000000000007 }
+    InvalidStateTransition:
+      description: Запрошен недопустимый переход состояния
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: invalid_state_transition, request_id: 00000000-0000-4000-8000-000000000008 }
+    PayloadTooLarge:
+      description: Превышен лимит файла или общего тела запроса
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: payload_too_large, request_id: 00000000-0000-4000-8000-000000000009 }
+    UnsupportedMediaType:
+      description: Тип фото не JPEG/PNG либо файл повреждён
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: unsupported_media_type, request_id: 00000000-0000-4000-8000-000000000010 }
+    RateLimited:
+      description: Превышен настроенный лимит регистрации или входа
+      headers:
+        Retry-After:
+          required: true
+          description: Секунды до возможности повторить запрос.
+          schema: { type: integer, minimum: 1 }
+          example: 30
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: rate_limited, request_id: 00000000-0000-4000-8000-000000000011 }
+    UpstreamError:
+      description: ORS ответил некорректной или пустой геометрией
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: upstream_error, request_id: 00000000-0000-4000-8000-000000000012 }
+    DependencyUnavailable:
+      description: Обязательная зависимость недоступна или истёк таймаут; повторный снимок доступности также изменился
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: dependency_unavailable, request_id: 00000000-0000-4000-8000-000000000013 }
+  schemas:
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          pattern: '^[A-Za-z0-9_]{3,32}$'
+          description: Логин сравнивается без учёта регистра.
+        password:
+          type: string
+          minLength: 15
+          maxLength: 128
+          description: Символы Unicode учитываются целиком, включая пробелы.
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, username, role, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string, minLength: 3, maxLength: 32 }
+        role: { type: string, enum: [user, admin] }
+        created_at: { type: string, format: date-time }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_at]
+      properties:
+        access_token: { type: string, minLength: 1 }
+        token_type: { type: string, const: Bearer }
+        expires_at: { type: string, format: date-time }
+    Place:
+      type: object
+      additionalProperties: false
+      required: [id, name, lon, lat, themes]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1 }
+        lon: { type: number, minimum: -180, maximum: 180 }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        themes: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/Theme' } }
+    Walk:
+      type: object
+      additionalProperties: false
+      required: [id, title, themes, variants]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, minLength: 1 }
+        themes: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/Theme' } }
+        variants: { type: array, minItems: 1, uniqueItems: true, items: { type: string, enum: [short, full] } }
+    Theme:
+      type: string
+      enum: [history, architecture, art]
+    CoordinateWaypoint:
+      type: object
+      additionalProperties: false
+      required: [lon, lat]
+      properties:
+        lon: { type: number, minimum: -180, maximum: 180 }
+        lat: { type: number, minimum: -90, maximum: 90 }
+    PlaceWaypoint:
+      type: object
+      additionalProperties: false
+      required: [place_id]
+      properties:
+        place_id: { type: string, format: uuid }
+    Waypoint:
+      oneOf:
+        - { $ref: '#/components/schemas/CoordinateWaypoint' }
+        - { $ref: '#/components/schemas/PlaceWaypoint' }
+    ThematicSource:
+      type: object
+      additionalProperties: false
+      required: [walk_id, variant]
+      properties:
+        walk_id: { type: string, format: uuid }
+        variant: { type: string, enum: [short, full] }
+    RoutePlanRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        waypoints:
+          type: array
+          minItems: 2
+          maxItems: 10
+          items: { $ref: '#/components/schemas/Waypoint' }
+        thematic: { $ref: '#/components/schemas/ThematicSource' }
+        max_duration_s: { type: integer, minimum: 1, maximum: 28800 }
+      oneOf:
+        - required: [waypoints]
+          not: { anyOf: [{ required: [thematic] }, { required: [max_duration_s] }] }
+        - required: [thematic]
+          not: { required: [waypoints] }
+      description: Ровно один источник; max_duration_s допустим только с thematic. Географические границы Екатеринбурга и соседние совпадающие точки проверяются сервисом.
+    ResolvedWaypoint:
+      type: object
+      additionalProperties: false
+      required: [lon, lat]
+      properties:
+        lon: { type: number, minimum: -180, maximum: 180 }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        place_id: { type: string, format: uuid }
+        name: { type: string }
+    LineString:
+      type: object
+      additionalProperties: false
+      required: [type, coordinates]
+      properties:
+        type: { type: string, const: LineString }
+        coordinates:
+          type: array
+          minItems: 2
+          items:
+            type: array
+            prefixItems: [{ type: number }, { type: number }]
+            minItems: 2
+            maxItems: 2
+    Section:
+      type: object
+      additionalProperties: false
+      required: [from_m, to_m, impact, verification, evidence_at]
+      properties:
+        from_m: { type: number, minimum: 0 }
+        to_m: { type: number, exclusiveMinimum: 0 }
+        impact: { type: string, enum: [passable, requires_assistance, unknown] }
+        verification: { type: string, enum: [on_site_confirmed, user_reported, insufficient_data] }
+        evidence_at: { type: [string, 'null'], format: date-time }
+    Warning:
+      type: object
+      additionalProperties: false
+      required: [code, section_indexes, impact, verification, evidence_at, message]
+      properties:
+        code: { type: string, enum: [assistance_required, unknown_accessibility] }
+        section_indexes: { type: array, minItems: 1, uniqueItems: true, items: { type: integer, minimum: 0 } }
+        impact: { type: string, enum: [requires_assistance, unknown] }
+        verification: { type: string, enum: [on_site_confirmed, user_reported, insufficient_data] }
+        evidence_at: { type: [string, 'null'], format: date-time }
+        message: { type: string, minLength: 1 }
+    ExternalLinkSet:
+      type: object
+      additionalProperties: false
+      required: [mode, urls]
+      properties:
+        mode: { type: string, enum: [single, per_leg] }
+        urls:
+          type: array
+          minItems: 1
+          items: { type: string, format: uri, pattern: '^https://' }
+      description: Яндекс возвращает одну ссылку для 2–10 точек; 2ГИС возвращает одну ссылку для двух точек и соседние пары для 3–10 точек.
+    RoutePlan:
+      type: object
+      additionalProperties: false
+      required: [waypoints, geometry, distance_m, travel_s, visit_s, total_s, accessibility_revision, sections, warnings, external_recalculates, external_links]
+      properties:
+        waypoints: { type: array, minItems: 2, maxItems: 10, items: { $ref: '#/components/schemas/ResolvedWaypoint' } }
+        thematic: { $ref: '#/components/schemas/ThematicSource' }
+        geometry: { $ref: '#/components/schemas/LineString' }
+        distance_m: { type: number, minimum: 0 }
+        travel_s: { type: integer, minimum: 0 }
+        visit_s: { type: integer, minimum: 0 }
+        total_s: { type: integer, minimum: 0 }
+        accessibility_revision: { type: integer, minimum: 0 }
+        sections:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Section' }
+          description: Участки идут по порядку геометрии без пропусков и непрерывно покрывают диапазон от 0 до distance_m.
+        warnings: { type: array, items: { $ref: '#/components/schemas/Warning' } }
+        external_recalculates: { type: boolean, const: true }
+        external_links:
+          type: object
+          additionalProperties: false
+          required: [yandex, two_gis]
+          properties:
+            yandex: { $ref: '#/components/schemas/ExternalLinkSet' }
+            two_gis: { $ref: '#/components/schemas/ExternalLinkSet' }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, request_id]
+      properties:
+        code:
+          type: string
+          enum: [invalid_input, outside_service_area, unauthenticated, invalid_credentials, forbidden, not_found, username_taken, idempotency_conflict, invalid_state_transition, payload_too_large, unsupported_media_type, rate_limited, upstream_error, dependency_unavailable]
+        request_id: { type: string, format: uuid }
+    RouteError:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [code, request_id]
+          properties:
+            code: { type: string, const: no_route }
+            request_id: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [code, request_id, total_s]
+          properties:
+            code: { type: string, const: duration_exceeded }
+            request_id: { type: string, format: uuid }
+            total_s: { type: integer, minimum: 0 }
+    Report:
+      type: object
+      additionalProperties: false
+      required: [id, status, has_photo, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, rejected, withdrawn] }
+        has_photo: { type: boolean }
+        created_at: { type: string, format: date-time }
+    ModerationReport:
+      type: object
+      additionalProperties: false
+      required: [id, status, has_photo, created_at, lon, lat, description]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, rejected, withdrawn] }
+        has_photo: { type: boolean }
+        created_at: { type: string, format: date-time }
+        lon: { type: number, minimum: -180, maximum: 180 }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        description: { type: string, minLength: 1 }
+    Decision:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, reason, impact, verification]
+          properties:
+            action: { type: string, const: approve }
+            reason: { type: string, minLength: 1 }
+            impact: { type: string, enum: [blocked, requires_assistance] }
+            verification: { type: string, enum: [user_reported, on_site_confirmed] }
+            inspection_date: { type: string, format: date }
+          allOf:
+            - if: { properties: { verification: { const: user_reported } } }
+              then: { not: { required: [inspection_date] } }
+            - if: { properties: { verification: { const: on_site_confirmed } } }
+              then: { required: [inspection_date] }
+          description: on_site_confirmed требует дату осмотра не позднее текущей даты; user_reported использует дату подачи.
+        - type: object
+          additionalProperties: false
+          required: [action, reason]
+          properties:
+            action: { type: string, enum: [reject, withdraw] }
+            reason: { type: string, minLength: 1 }
+    DecisionResult:
+      type: object
+      additionalProperties: false
+      required: [id, status, decided_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [approved, rejected, withdrawn] }
+        decided_at: { type: string, format: date-time }

@@ -1,0 +1,178 @@
+name: guidehub
+
+services:
+  ingress:
+    image: nginx:1.29.3-alpine3.22
+    restart: unless-stopped
+    ports:
+      - target: 8443
+        published: "${GUIDEHUB_HTTPS_PORT:-443}"
+        host_ip: "${GUIDEHUB_BIND_IP:-0.0.0.0}"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx-proxy-params.conf:/etc/nginx/proxy_params:ro
+      - ./nginx-tls.conf:/etc/nginx/guidehub-server.d/tls.conf:ro
+      - type: bind
+        source: "${GUIDEHUB_TLS_DIR:?set GUIDEHUB_TLS_DIR to the TLS certificate directory}"
+        target: /etc/nginx/tls
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      edge:
+        ipv4_address: "${INGRESS_IP:-10.252.177.10}"
+
+  accounts:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args: { SERVICE: accounts, SERVICE_PORT: 8081 }
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgres://accounts_app@postgres:5432/guidehub?sslmode=disable&search_path=accounts"
+      PGPASSWORD: "${ACCOUNTS_DB_PASSWORD:?set ACCOUNTS_DB_PASSWORD}"
+      REDIS_URL: "redis://redis:6379/0"
+      TRUSTED_PROXY_CIDRS: "${INGRESS_IP:-10.252.177.10}/32"
+      ACCOUNTS_RATE_LIMIT_REGISTER_LIMIT: "${ACCOUNTS_RATE_LIMIT_REGISTER_LIMIT:-5}"
+      ACCOUNTS_RATE_LIMIT_REGISTER_WINDOW: "${ACCOUNTS_RATE_LIMIT_REGISTER_WINDOW:-1h}"
+      ACCOUNTS_RATE_LIMIT_LOGIN_IP_LIMIT: "${ACCOUNTS_RATE_LIMIT_LOGIN_IP_LIMIT:-30}"
+      ACCOUNTS_RATE_LIMIT_LOGIN_IP_WINDOW: "${ACCOUNTS_RATE_LIMIT_LOGIN_IP_WINDOW:-15m}"
+      ACCOUNTS_RATE_LIMIT_LOGIN_IDENTITY_LIMIT: "${ACCOUNTS_RATE_LIMIT_LOGIN_IDENTITY_LIMIT:-5}"
+      ACCOUNTS_RATE_LIMIT_LOGIN_IDENTITY_WINDOW: "${ACCOUNTS_RATE_LIMIT_LOGIN_IDENTITY_WINDOW:-15m}"
+      HTTP_CLIENT_TIMEOUT: 2s
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started, required: false }
+    networks: [edge, accounts-db, accounts-cache]
+
+  catalog:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args: { SERVICE: catalog, SERVICE_PORT: 8082 }
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgres://catalog_app@postgres:5432/guidehub?sslmode=disable&search_path=catalog"
+      PGPASSWORD: "${CATALOG_DB_PASSWORD:?set CATALOG_DB_PASSWORD}"
+      REDIS_URL: "redis://redis:6379/1"
+      CITY_BOUNDARY_FILE: /run/guidehub/yekaterinburg-boundary.geojson
+      HTTP_CLIENT_TIMEOUT: 2s
+    volumes:
+      - ./geo/yekaterinburg-boundary.geojson:/run/guidehub/yekaterinburg-boundary.geojson:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started, required: false }
+    networks: [edge, catalog-db, catalog-cache]
+
+  routing:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args: { SERVICE: routing, SERVICE_PORT: 8083 }
+    restart: unless-stopped
+    environment:
+      ORS_URL: "http://ors:8082/ors/v2"
+      CATALOG_URL: "http://catalog:8082"
+      ACCESSIBILITY_URL: "http://accessibility:8084"
+      CITY_BOUNDARY_FILE: /run/guidehub/yekaterinburg-boundary.geojson
+      HTTP_CLIENT_TIMEOUT: 2s
+    volumes:
+      - ./geo/yekaterinburg-boundary.geojson:/run/guidehub/yekaterinburg-boundary.geojson:ro
+    depends_on:
+      ors: { condition: service_healthy }
+      catalog: { condition: service_healthy }
+      accessibility: { condition: service_healthy }
+    networks: [edge, ors-net]
+
+  accessibility:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args: { SERVICE: accessibility, SERVICE_PORT: 8084 }
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgres://accessibility_app@postgres:5432/guidehub?sslmode=disable&search_path=accessibility"
+      PGPASSWORD: "${ACCESSIBILITY_DB_PASSWORD:?set ACCESSIBILITY_DB_PASSWORD}"
+      ACCOUNTS_URL: "http://accounts:8081"
+      CITY_BOUNDARY_FILE: /run/guidehub/yekaterinburg-boundary.geojson
+      HTTP_CLIENT_TIMEOUT: 2s
+    volumes:
+      - ./geo/yekaterinburg-boundary.geojson:/run/guidehub/yekaterinburg-boundary.geojson:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [edge, accessibility-db]
+
+  postgres:
+    image: postgis/postgis:17-3.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: guidehub
+      POSTGRES_USER: guidehub_admin
+      POSTGRES_PASSWORD: "${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}"
+      ACCOUNTS_DB_PASSWORD: "${ACCOUNTS_DB_PASSWORD:?set ACCOUNTS_DB_PASSWORD}"
+      CATALOG_DB_PASSWORD: "${CATALOG_DB_PASSWORD:?set CATALOG_DB_PASSWORD}"
+      ACCESSIBILITY_DB_PASSWORD: "${ACCESSIBILITY_DB_PASSWORD:?set ACCESSIBILITY_DB_PASSWORD}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/10-init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+      - ../services/accounts/migrations/001_users.sql:/docker-entrypoint-initdb.d/30-accounts-users.sql:ro
+      - ../services/accounts/migrations/002_sessions.sql:/docker-entrypoint-initdb.d/40-accounts-sessions.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    networks: [accounts-db, catalog-db, accessibility-db]
+
+  redis:
+    image: redis:7.4.12-alpine3.22
+    restart: unless-stopped
+    command: ["redis-server", "--save", "60", "1", "--appendonly", "yes"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [accounts-cache, catalog-cache]
+
+  ors:
+    image: openrouteservice/openrouteservice:v9.10.0
+    restart: unless-stopped
+    environment:
+      XMS: 512m
+      XMX: 2g
+    volumes:
+      - ./ors/ors-config.yekaterinburg.yml:/home/ors/config/ors-config.yml:ro
+      - ./geo/yekaterinburg.osm.pbf:/home/ors/files/yekaterinburg.osm.pbf:ro
+      - ors-yekaterinburg-data:/home/ors/graphs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8082/ors/v2/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 2m
+    networks: [ors-net]
+
+volumes:
+  postgres-data:
+  redis-data:
+  ors-yekaterinburg-data:
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: "${EDGE_SUBNET:-10.252.177.0/24}"
+  accounts-db: { internal: true }
+  catalog-db: { internal: true }
+  accessibility-db: { internal: true }
+  accounts-cache: { internal: true }
+  catalog-cache: { internal: true }
+  ors-net: { internal: true }
